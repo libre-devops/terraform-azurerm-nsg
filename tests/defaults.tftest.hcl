@@ -184,3 +184,152 @@ run "rejects_invalid_direction" {
 
   expect_failures = [var.security_rules]
 }
+
+run "timeouts_reach_resources" {
+  command = plan
+
+  variables {
+    timeouts = { create = "45m", delete = "40m" }
+    security_rules = {
+      "AllowHttpsInbound" = {
+        priority                   = 200
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "443"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+        timeouts                   = { update = "20m" }
+      }
+    }
+    subnet_associations = {
+      "snet-app" = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet/subnets/snet-app"
+    }
+    subnet_association_timeouts = { create = "15m" }
+    network_interface_associations = {
+      "nic-app" = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic-app"
+    }
+    network_interface_association_timeouts = { delete = "25m" }
+  }
+
+  assert {
+    condition     = azurerm_network_security_group.this.timeouts.create == "45m" && azurerm_network_security_group.this.timeouts.delete == "40m"
+    error_message = "The network security group's timeouts should reach the resource."
+  }
+
+  assert {
+    condition     = azurerm_network_security_group.this.timeouts.read == null && azurerm_network_security_group.this.timeouts.update == null
+    error_message = "Timeouts the caller leaves out should stay unset, so the provider's defaults apply."
+  }
+
+  assert {
+    condition     = azurerm_network_security_rule.this["AllowHttpsInbound"].timeouts.update == "20m"
+    error_message = "A rule's timeouts should reach that rule."
+  }
+
+  assert {
+    condition     = azurerm_network_security_rule.this["DenyAllInbound"].timeouts.update == null
+    error_message = "One rule's timeouts should not reach the other rules."
+  }
+
+  assert {
+    condition     = azurerm_subnet_network_security_group_association.this["snet-app"].timeouts.create == "15m"
+    error_message = "subnet_association_timeouts should reach the subnet association."
+  }
+
+  assert {
+    condition     = azurerm_network_interface_security_group_association.this["nic-app"].timeouts.delete == "25m"
+    error_message = "network_interface_association_timeouts should reach the network interface association."
+  }
+}
+
+run "timeouts_unset_by_default" {
+  command = plan
+
+  variables {
+    subnet_associations = {
+      "snet-app" = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet/subnets/snet-app"
+    }
+    network_interface_associations = {
+      "nic-app" = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/nic-app"
+    }
+  }
+
+  assert {
+    condition     = azurerm_network_security_group.this.timeouts.create == null && azurerm_network_security_rule.this["DenyAllInbound"].timeouts.create == null
+    error_message = "No timeout should be set on the NSG or its rules unless the caller sets one."
+  }
+
+  assert {
+    condition     = azurerm_subnet_network_security_group_association.this["snet-app"].timeouts.create == null && azurerm_network_interface_security_group_association.this["nic-app"].timeouts.create == null
+    error_message = "No timeout should be set on the associations unless the caller sets one."
+  }
+}
+
+run "default_rules_take_timeouts" {
+  command = plan
+
+  variables {
+    default_rules = {
+      "DenyAllInbound" = {
+        priority                   = 4096
+        direction                  = "Inbound"
+        access                     = "Deny"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+        timeouts                   = { create = "10m" }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_network_security_rule.this) == 1 && azurerm_network_security_rule.this["DenyAllInbound"].timeouts.create == "10m"
+    error_message = "A replaced default rule set should keep each rule's timeouts."
+  }
+}
+
+run "rejects_invalid_default_rule_protocol" {
+  command = plan
+
+  variables {
+    default_rules = {
+      "bad" = {
+        priority                   = 4096
+        direction                  = "Inbound"
+        access                     = "Deny"
+        protocol                   = "HTTP"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+      }
+    }
+  }
+
+  expect_failures = [var.default_rules]
+}
+
+run "rejects_invalid_default_rule_access" {
+  command = plan
+
+  variables {
+    default_rules = {
+      "bad" = {
+        priority                   = 4096
+        direction                  = "Inbound"
+        access                     = "Block"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+      }
+    }
+  }
+
+  expect_failures = [var.default_rules]
+}

@@ -35,12 +35,23 @@ the NSG to subnets and/or NICs: those are owned elsewhere, and this module **ass
 keyed by name so the ids can be **computed in the same apply** without breaking `for_each`. Composes
 naturally with the `network`/`subnet` modules.
 
+Every argument and block of the four resources can be set through an input, except the network
+security group's inline `security_rule`, left out on purpose: rules are `azurerm_network_security_rule`
+resources, and both would manage the same rules (and the inline form would wipe rules added out of
+band).
+
+**Timeouts:** `timeouts` sets the network security group's, each rule in `security_rules` (and
+`default_rules`) takes its own `timeouts`, and `subnet_association_timeouts` /
+`network_interface_association_timeouts` set those of every subnet / NIC association the module
+creates (their map values are plain ids, so there is one setting per kind). Every key is optional with
+no default, so the provider's own default applies unless you set one.
+
 ## Usage
 
 ```hcl
 module "nsg" {
   source  = "libre-devops/nsg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
   location          = "uksouth"
@@ -66,13 +77,28 @@ module "nsg" {
 }
 ```
 
+## Upgrading from 4.x
+
+This release needs azurerm `>= 5.0.0, < 6.0.0`. None of the four resources had an argument removed or
+renamed in azurerm 5, so no input changes: a 4.x call works unchanged.
+
+azurerm 5 registers no resource providers by default, so the calling stack's provider block should
+list what it needs, for example `resource_providers_to_register = ["Microsoft.Network"]` (or the
+subscription must already have it registered).
+
+Everything else is new and optional: `timeouts`, `subnet_association_timeouts`,
+`network_interface_association_timeouts`, and `timeouts` on each rule in `security_rules` and
+`default_rules`. The `security_rules` output gains that `timeouts` key on every rule. A replacement
+`default_rules` map is now checked for direction, access and protocol, as `security_rules` already
+was; those are the values azurerm accepts, so a map that planned before still does.
+
 ## Examples
 
 - [`examples/minimal`](./examples/minimal) - an NSG with the secure defaults, associated with one
   subnet.
 - [`examples/complete`](./examples/complete) - an NSG with several custom rules (including one that
   overrides a default and one using an application security group), associated with multiple subnets
-  from a `subnet-calculator`-driven network.
+  from a `subnet-calculator`-driven network and a NIC, with timeouts.
 
 ## Developing
 
@@ -83,7 +109,8 @@ just with `brew install just`, or `uv tool add rust-just` then `uv run just <rec
 
 Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
 PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
-`just plan`, `just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
+`just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
+`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
 plan/apply/destroy recipes mirror the action, including the storage firewall dance; `just e2e`
 applies an example then always destroys it, defaulting to `minimal`, so nothing is left running).
 Releasing is also `just`:

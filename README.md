@@ -35,12 +35,23 @@ the NSG to subnets and/or NICs: those are owned elsewhere, and this module **ass
 keyed by name so the ids can be **computed in the same apply** without breaking `for_each`. Composes
 naturally with the `network`/`subnet` modules.
 
+Every argument and block of the four resources can be set through an input, except the network
+security group's inline `security_rule`, left out on purpose: rules are `azurerm_network_security_rule`
+resources, and both would manage the same rules (and the inline form would wipe rules added out of
+band).
+
+**Timeouts:** `timeouts` sets the network security group's, each rule in `security_rules` (and
+`default_rules`) takes its own `timeouts`, and `subnet_association_timeouts` /
+`network_interface_association_timeouts` set those of every subnet / NIC association the module
+creates (their map values are plain ids, so there is one setting per kind). Every key is optional with
+no default, so the provider's own default applies unless you set one.
+
 ## Usage
 
 ```hcl
 module "nsg" {
   source  = "libre-devops/nsg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
   location          = "uksouth"
@@ -66,13 +77,28 @@ module "nsg" {
 }
 ```
 
+## Upgrading from 4.x
+
+This release needs azurerm `>= 5.0.0, < 6.0.0`. None of the four resources had an argument removed or
+renamed in azurerm 5, so no input changes: a 4.x call works unchanged.
+
+azurerm 5 registers no resource providers by default, so the calling stack's provider block should
+list what it needs, for example `resource_providers_to_register = ["Microsoft.Network"]` (or the
+subscription must already have it registered).
+
+Everything else is new and optional: `timeouts`, `subnet_association_timeouts`,
+`network_interface_association_timeouts`, and `timeouts` on each rule in `security_rules` and
+`default_rules`. The `security_rules` output gains that `timeouts` key on every rule. A replacement
+`default_rules` map is now checked for direction, access and protocol, as `security_rules` already
+was; those are the values azurerm accepts, so a map that planned before still does.
+
 ## Examples
 
 - [`examples/minimal`](./examples/minimal) - an NSG with the secure defaults, associated with one
   subnet.
 - [`examples/complete`](./examples/complete) - an NSG with several custom rules (including one that
   overrides a default and one using an application security group), associated with multiple subnets
-  from a `subnet-calculator`-driven network.
+  from a `subnet-calculator`-driven network and a NIC, with timeouts.
 
 ## Developing
 
@@ -83,7 +109,8 @@ just with `brew install just`, or `uv tool add rust-just` then `uv run just <rec
 
 Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
 PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
-`just plan`, `just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
+`just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
+`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
 plan/apply/destroy recipes mirror the action, including the storage firewall dance; `just e2e`
 applies an example then always destroys it, defaulting to `minimal`, so nothing is left running).
 Releasing is also `just`:
@@ -115,15 +142,15 @@ The Requirements, Providers, Inputs, Outputs, and Resources below are generated 
 ## Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 4.0.0, < 5.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Modules
 
@@ -132,7 +159,7 @@ No modules.
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [azurerm_network_interface_security_group_association.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_interface_security_group_association) | resource |
 | [azurerm_network_security_group.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_security_group) | resource |
 | [azurerm_network_security_rule.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_security_rule) | resource |
@@ -141,21 +168,24 @@ No modules.
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_apply_default_rules"></a> [apply\_default\_rules](#input\_apply\_default\_rules) | Whether to merge the module's secure default rules (default\_rules) in with your security\_rules. Custom rules of the same name override a default. Set to false to manage the rule set entirely yourself. | `bool` | `true` | no |
-| <a name="input_default_rules"></a> [default\_rules](#input\_default\_rules) | The module's secure default rules, merged in when apply\_default\_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security\_rules entry the same key, or replace this whole map to change the baseline. | <pre>map(object({<br/>    priority                                   = number<br/>    direction                                  = string<br/>    access                                     = string<br/>    protocol                                   = string<br/>    description                                = optional(string)<br/>    source_port_range                          = optional(string)<br/>    source_port_ranges                         = optional(list(string))<br/>    destination_port_range                     = optional(string)<br/>    destination_port_ranges                    = optional(list(string))<br/>    source_address_prefix                      = optional(string)<br/>    source_address_prefixes                    = optional(list(string))<br/>    destination_address_prefix                 = optional(string)<br/>    destination_address_prefixes               = optional(list(string))<br/>    source_application_security_group_ids      = optional(list(string))<br/>    destination_application_security_group_ids = optional(list(string))<br/>  }))</pre> | <pre>{<br/>  "AllowAzureActiveDirectoryOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureActiveDirectory",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4050,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureBackupOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureBackup",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4045,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureCloudOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureCloud",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4040,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureKeyVaultOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureKeyVault",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4035,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureLoadBalancerOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureLoadBalancer",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4030,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureMonitorOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureMonitor",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4025,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowStorageOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "Storage",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4020,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "DenyAllInbound": {<br/>    "access": "Deny",<br/>    "description": "Explicit catch-all inbound deny; allow only what you need above it.",<br/>    "destination_address_prefix": "*",<br/>    "destination_port_range": "*",<br/>    "direction": "Inbound",<br/>    "priority": 4096,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  }<br/>}</pre> | no |
+| <a name="input_default_rules"></a> [default\_rules](#input\_default\_rules) | The module's secure default rules, merged in when apply\_default\_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security\_rules entry the same key, or replace this whole map to change the baseline. Each rule may set timeouts (create, read, update, delete, for example "30m"); a key left unset uses the provider's default. | <pre>map(object({<br/>    priority                                   = number<br/>    direction                                  = string<br/>    access                                     = string<br/>    protocol                                   = string<br/>    description                                = optional(string)<br/>    source_port_range                          = optional(string)<br/>    source_port_ranges                         = optional(list(string))<br/>    destination_port_range                     = optional(string)<br/>    destination_port_ranges                    = optional(list(string))<br/>    source_address_prefix                      = optional(string)<br/>    source_address_prefixes                    = optional(list(string))<br/>    destination_address_prefix                 = optional(string)<br/>    destination_address_prefixes               = optional(list(string))<br/>    source_application_security_group_ids      = optional(list(string))<br/>    destination_application_security_group_ids = optional(list(string))<br/>    timeouts = optional(object({<br/>      create = optional(string)<br/>      read   = optional(string)<br/>      update = optional(string)<br/>      delete = optional(string)<br/>    }), {})<br/>  }))</pre> | <pre>{<br/>  "AllowAzureActiveDirectoryOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureActiveDirectory",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4050,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureBackupOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureBackup",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4045,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureCloudOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureCloud",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4040,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureKeyVaultOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureKeyVault",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4035,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureLoadBalancerOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureLoadBalancer",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4030,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureMonitorOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureMonitor",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4025,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowStorageOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "Storage",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4020,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "DenyAllInbound": {<br/>    "access": "Deny",<br/>    "description": "Explicit catch-all inbound deny; allow only what you need above it.",<br/>    "destination_address_prefix": "*",<br/>    "destination_port_range": "*",<br/>    "direction": "Inbound",<br/>    "priority": 4096,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  }<br/>}</pre> | no |
 | <a name="input_location"></a> [location](#input\_location) | Azure region for the network security group. | `string` | n/a | yes |
 | <a name="input_name"></a> [name](#input\_name) | Name of the network security group. | `string` | n/a | yes |
+| <a name="input_network_interface_association_timeouts"></a> [network\_interface\_association\_timeouts](#input\_network\_interface\_association\_timeouts) | Timeouts for every network interface association this module creates (create, read and delete, for example "30m"). Each key left unset uses the provider's default. | <pre>object({<br/>    create = optional(string)<br/>    read   = optional(string)<br/>    delete = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_network_interface_associations"></a> [network\_interface\_associations](#input\_network\_interface\_associations) | Network interfaces to associate this NSG with, keyed by a logical name with the NIC id as the value (ids may be computed in the same apply; the static keys keep for\_each valid). Prefer subnet associations where you can. | `map(string)` | `{}` | no |
 | <a name="input_resource_group_id"></a> [resource\_group\_id](#input\_resource\_group\_id) | Resource id of the resource group to create the NSG in. The name and subscription are parsed from it (pass the rg module's ids output). | `string` | n/a | yes |
-| <a name="input_security_rules"></a> [security\_rules](#input\_security\_rules) | Your NSG rules, keyed by rule name. Merged over default\_rules (a rule here with the same name as a default overrides it). Each rule needs priority (100 to 4096, unique within the NSG), direction (Inbound/Outbound), access (Allow/Deny), and protocol (Tcp/Udp/Icmp/Esp/Ah/*); set exactly one of the singular or plural form for each of source\_port, destination\_port, source\_address, and destination\_address. | <pre>map(object({<br/>    priority                                   = number<br/>    direction                                  = string<br/>    access                                     = string<br/>    protocol                                   = string<br/>    description                                = optional(string)<br/>    source_port_range                          = optional(string)<br/>    source_port_ranges                         = optional(list(string))<br/>    destination_port_range                     = optional(string)<br/>    destination_port_ranges                    = optional(list(string))<br/>    source_address_prefix                      = optional(string)<br/>    source_address_prefixes                    = optional(list(string))<br/>    destination_address_prefix                 = optional(string)<br/>    destination_address_prefixes               = optional(list(string))<br/>    source_application_security_group_ids      = optional(list(string))<br/>    destination_application_security_group_ids = optional(list(string))<br/>  }))</pre> | `{}` | no |
+| <a name="input_security_rules"></a> [security\_rules](#input\_security\_rules) | Your NSG rules, keyed by rule name. Merged over default\_rules (a rule here with the same name as a default overrides it). Each rule needs priority (100 to 4096, unique within the NSG), direction (Inbound/Outbound), access (Allow/Deny), and protocol (Tcp/Udp/Icmp/Esp/Ah/*); set exactly one of the singular or plural form for each of source\_port, destination\_port, source\_address, and destination\_address. timeouts (create, read, update, delete, for example "30m") sets the rule's own timeouts; a key left unset uses the provider's default. | <pre>map(object({<br/>    priority                                   = number<br/>    direction                                  = string<br/>    access                                     = string<br/>    protocol                                   = string<br/>    description                                = optional(string)<br/>    source_port_range                          = optional(string)<br/>    source_port_ranges                         = optional(list(string))<br/>    destination_port_range                     = optional(string)<br/>    destination_port_ranges                    = optional(list(string))<br/>    source_address_prefix                      = optional(string)<br/>    source_address_prefixes                    = optional(list(string))<br/>    destination_address_prefix                 = optional(string)<br/>    destination_address_prefixes               = optional(list(string))<br/>    source_application_security_group_ids      = optional(list(string))<br/>    destination_application_security_group_ids = optional(list(string))<br/>    timeouts = optional(object({<br/>      create = optional(string)<br/>      read   = optional(string)<br/>      update = optional(string)<br/>      delete = optional(string)<br/>    }), {})<br/>  }))</pre> | `{}` | no |
+| <a name="input_subnet_association_timeouts"></a> [subnet\_association\_timeouts](#input\_subnet\_association\_timeouts) | Timeouts for every subnet association this module creates (create, read and delete, for example "30m"). Each key left unset uses the provider's default. | <pre>object({<br/>    create = optional(string)<br/>    read   = optional(string)<br/>    delete = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_subnet_associations"></a> [subnet\_associations](#input\_subnet\_associations) | Subnets to associate this NSG with, keyed by subnet name with the subnet id as the value (ids may be computed in the same apply; the static keys keep for\_each valid). Leave empty to associate the NSG elsewhere, for example from the network or subnet module. | `map(string)` | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to the network security group. | `map(string)` | `{}` | no |
+| <a name="input_timeouts"></a> [timeouts](#input\_timeouts) | Timeouts for the network security group's create, read, update and delete operations (for example "30m"). Each key left unset uses the provider's default. | <pre>object({<br/>    create = optional(string)<br/>    read   = optional(string)<br/>    update = optional(string)<br/>    delete = optional(string)<br/>  })</pre> | `{}` | no |
 
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_id"></a> [id](#output\_id) | The id of the network security group. |
 | <a name="output_name"></a> [name](#output\_name) | The name of the network security group. |
 | <a name="output_network_interface_association_ids"></a> [network\_interface\_association\_ids](#output\_network\_interface\_association\_ids) | Map of logical name to network interface NSG association id (only the associations this module creates). |

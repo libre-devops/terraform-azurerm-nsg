@@ -1,0 +1,13 @@
+# Provider arguments and blocks this module deliberately does not expose.
+#
+# `just schema-coverage` (and CI) compares every resource in the module with the provider schema and
+# fails on any argument or block the module does not set, any deprecated or removed one it still
+# sets, and a missing timeouts block. A gap left on purpose is listed here with the reason, so the
+# decision is reviewed in the pull request. path is the resource type, then the argument or block,
+# with nested blocks separated by dots. An entry that no longer matches a gap fails the check too.
+
+exclusions:
+  - path: azurerm_network_security_group.security_rule
+    reason: >-
+      Rules are azurerm_network_security_rule resources in this module; the inline argument would make
+      the two fight over the same rules and remove any rule added outside it.

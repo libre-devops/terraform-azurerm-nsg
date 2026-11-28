@@ -14,12 +14,22 @@ locals {
   security_rules = merge(var.apply_default_rules ? var.default_rules : {}, var.security_rules)
 }
 
+# The inline security_rule argument is not set: rules are the azurerm_network_security_rule resources
+# below, and setting both would make the two fight over the same rules (and make the rule set
+# authoritative, wiping rules added out of band).
 resource "azurerm_network_security_group" "this" {
   resource_group_name = local.resource_group_name
   location            = var.location
   tags                = var.tags
 
   name = var.name
+
+  timeouts {
+    create = var.timeouts.create
+    read   = var.timeouts.read
+    update = var.timeouts.update
+    delete = var.timeouts.delete
+  }
 }
 
 resource "azurerm_network_security_rule" "this" {
@@ -44,13 +54,29 @@ resource "azurerm_network_security_rule" "this" {
   destination_address_prefixes               = each.value.destination_address_prefixes
   source_application_security_group_ids      = each.value.source_application_security_group_ids
   destination_application_security_group_ids = each.value.destination_application_security_group_ids
+
+  timeouts {
+    create = each.value.timeouts.create
+    read   = each.value.timeouts.read
+    update = each.value.timeouts.update
+    delete = each.value.timeouts.delete
+  }
 }
 
+# The associations' items are plain ids, so their timeouts come from one input per kind
+# (subnet_association_timeouts / network_interface_association_timeouts) and apply to every
+# association of that kind.
 resource "azurerm_subnet_network_security_group_association" "this" {
   for_each = var.subnet_associations
 
   subnet_id                 = each.value
   network_security_group_id = azurerm_network_security_group.this.id
+
+  timeouts {
+    create = var.subnet_association_timeouts.create
+    read   = var.subnet_association_timeouts.read
+    delete = var.subnet_association_timeouts.delete
+  }
 }
 
 resource "azurerm_network_interface_security_group_association" "this" {
@@ -58,4 +84,10 @@ resource "azurerm_network_interface_security_group_association" "this" {
 
   network_interface_id      = each.value
   network_security_group_id = azurerm_network_security_group.this.id
+
+  timeouts {
+    create = var.network_interface_association_timeouts.create
+    read   = var.network_interface_association_timeouts.read
+    delete = var.network_interface_association_timeouts.delete
+  }
 }

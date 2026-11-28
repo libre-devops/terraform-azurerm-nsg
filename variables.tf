@@ -5,7 +5,7 @@ variable "apply_default_rules" {
 }
 
 variable "default_rules" {
-  description = "The module's secure default rules, merged in when apply_default_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security_rules entry the same key, or replace this whole map to change the baseline."
+  description = "The module's secure default rules, merged in when apply_default_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security_rules entry the same key, or replace this whole map to change the baseline. Each rule may set timeouts (create, read, update, delete, for example \"30m\"); a key left unset uses the provider's default."
   type = map(object({
     priority                                   = number
     direction                                  = string
@@ -22,6 +22,12 @@ variable "default_rules" {
     destination_address_prefixes               = optional(list(string))
     source_application_security_group_ids      = optional(list(string))
     destination_application_security_group_ids = optional(list(string))
+    timeouts = optional(object({
+      create = optional(string)
+      read   = optional(string)
+      update = optional(string)
+      delete = optional(string)
+    }), {})
   }))
 
   default = {
@@ -112,6 +118,21 @@ variable "default_rules" {
     condition     = alltrue([for r in values(var.default_rules) : r.priority >= 100 && r.priority <= 4096])
     error_message = "Each default rule priority must be between 100 and 4096."
   }
+
+  validation {
+    condition     = alltrue([for r in values(var.default_rules) : contains(["Inbound", "Outbound"], r.direction)])
+    error_message = "Each default rule direction must be Inbound or Outbound."
+  }
+
+  validation {
+    condition     = alltrue([for r in values(var.default_rules) : contains(["Allow", "Deny"], r.access)])
+    error_message = "Each default rule access must be Allow or Deny."
+  }
+
+  validation {
+    condition     = alltrue([for r in values(var.default_rules) : contains(["Tcp", "Udp", "Icmp", "Esp", "Ah", "*"], r.protocol)])
+    error_message = "Each default rule protocol must be one of Tcp, Udp, Icmp, Esp, Ah, or *."
+  }
 }
 
 variable "location" {
@@ -122,6 +143,17 @@ variable "location" {
 variable "name" {
   description = "Name of the network security group."
   type        = string
+}
+
+variable "network_interface_association_timeouts" {
+  description = "Timeouts for every network interface association this module creates (create, read and delete, for example \"30m\"). Each key left unset uses the provider's default."
+  type = object({
+    create = optional(string)
+    read   = optional(string)
+    delete = optional(string)
+  })
+  default  = {}
+  nullable = false
 }
 
 variable "network_interface_associations" {
@@ -141,7 +173,7 @@ variable "resource_group_id" {
 }
 
 variable "security_rules" {
-  description = "Your NSG rules, keyed by rule name. Merged over default_rules (a rule here with the same name as a default overrides it). Each rule needs priority (100 to 4096, unique within the NSG), direction (Inbound/Outbound), access (Allow/Deny), and protocol (Tcp/Udp/Icmp/Esp/Ah/*); set exactly one of the singular or plural form for each of source_port, destination_port, source_address, and destination_address."
+  description = "Your NSG rules, keyed by rule name. Merged over default_rules (a rule here with the same name as a default overrides it). Each rule needs priority (100 to 4096, unique within the NSG), direction (Inbound/Outbound), access (Allow/Deny), and protocol (Tcp/Udp/Icmp/Esp/Ah/*); set exactly one of the singular or plural form for each of source_port, destination_port, source_address, and destination_address. timeouts (create, read, update, delete, for example \"30m\") sets the rule's own timeouts; a key left unset uses the provider's default."
   type = map(object({
     priority                                   = number
     direction                                  = string
@@ -158,6 +190,12 @@ variable "security_rules" {
     destination_address_prefixes               = optional(list(string))
     source_application_security_group_ids      = optional(list(string))
     destination_application_security_group_ids = optional(list(string))
+    timeouts = optional(object({
+      create = optional(string)
+      read   = optional(string)
+      update = optional(string)
+      delete = optional(string)
+    }), {})
   }))
   default = {}
 
@@ -182,6 +220,17 @@ variable "security_rules" {
   }
 }
 
+variable "subnet_association_timeouts" {
+  description = "Timeouts for every subnet association this module creates (create, read and delete, for example \"30m\"). Each key left unset uses the provider's default."
+  type = object({
+    create = optional(string)
+    read   = optional(string)
+    delete = optional(string)
+  })
+  default  = {}
+  nullable = false
+}
+
 variable "subnet_associations" {
   description = "Subnets to associate this NSG with, keyed by subnet name with the subnet id as the value (ids may be computed in the same apply; the static keys keep for_each valid). Leave empty to associate the NSG elsewhere, for example from the network or subnet module."
   type        = map(string)
@@ -192,4 +241,16 @@ variable "tags" {
   description = "Tags to apply to the network security group."
   type        = map(string)
   default     = {}
+}
+
+variable "timeouts" {
+  description = "Timeouts for the network security group's create, read, update and delete operations (for example \"30m\"). Each key left unset uses the provider's default."
+  type = object({
+    create = optional(string)
+    read   = optional(string)
+    update = optional(string)
+    delete = optional(string)
+  })
+  default  = {}
+  nullable = false
 }

@@ -23,7 +23,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -43,7 +43,7 @@ module "subnet_calculator" {
 
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -81,7 +81,8 @@ resource "azurerm_network_interface" "this" {
 
 # Complete call: the secure defaults plus custom rules that exercise the fuller surface (a plural
 # destination_port_ranges, an application security group destination, and an override of a default
-# rule by name), associated with both subnets.
+# rule by name), associated with both subnets and the NIC, with timeouts on the NSG, a rule and the
+# associations.
 module "nsg" {
   source = "../../"
 
@@ -89,7 +90,8 @@ module "nsg" {
   location          = local.location
   tags              = module.tags.tags
 
-  name = local.nsg_name
+  name     = local.nsg_name
+  timeouts = { create = "45m", delete = "45m" }
 
   # Merge the module's secure defaults in with the rules below (this is the default). Set it to false
   # to drop the module defaults and manage the entire rule set yourself via security_rules.
@@ -107,6 +109,7 @@ module "nsg" {
       source_address_prefix      = "VirtualNetwork"
       destination_address_prefix = "*"
       description                = "Allow HTTPS from within the virtual network."
+      timeouts                   = { create = "45m" }
     }
     # Web ports to a workload identified by application security group (plural ports).
     "AllowWebToAsgInbound" = {
@@ -138,8 +141,10 @@ module "nsg" {
     (local.subnet_app) = module.network.subnet_ids[local.subnet_app]
     (local.subnet_web) = module.network.subnet_ids[local.subnet_web]
   }
+  subnet_association_timeouts = { create = "45m" }
 
   network_interface_associations = {
     (local.nic_name) = azurerm_network_interface.this.id
   }
+  network_interface_association_timeouts = { create = "45m" }
 }
