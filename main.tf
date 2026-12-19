@@ -10,8 +10,15 @@ locals {
   rg                  = provider::azurerm::parse_resource_id(var.resource_group_id)
   resource_group_name = local.rg.resource_group_name
 
-  # Custom rules win over defaults of the same name; drop the defaults entirely when disabled.
-  security_rules = merge(var.apply_default_rules ? var.default_rules : {}, var.security_rules)
+  # The defaults in play: none when apply_default_rules is false, and only the inbound ones when
+  # apply_default_outbound_rules is false (an outbound lockdown brings its own allows and deny).
+  default_rules = {
+    for k, r in var.default_rules : k => r
+    if var.apply_default_rules && (var.apply_default_outbound_rules || r.direction != "Outbound")
+  }
+
+  # Custom rules win over defaults of the same name.
+  security_rules = merge(local.default_rules, var.security_rules)
 }
 
 # The inline security_rule argument is not set: rules are the azurerm_network_security_rule resources

@@ -26,7 +26,8 @@ Creates an Azure network security group with secure default rules, your own rule
 ## Overview
 
 A network security group with a secure baseline out of the box: an explicit catch-all inbound deny
-plus curated outbound allows to essential Azure service tags (`apply_default_rules`, on by default).
+plus curated outbound allows to essential Azure service tags (`apply_default_rules`, on by default;
+`apply_default_outbound_rules = false` keeps the inbound deny and drops the outbound allows).
 Add your own rules in `security_rules`, keyed by name; a custom rule with a default's name overrides
 it. Rules are **standalone** `azurerm_network_security_rule` resources rather than inline
 `security_rule` blocks, so they are non-authoritative: a rule added out of band (for example a
@@ -76,6 +77,69 @@ module "nsg" {
   subnet_associations = { "snet-app-vnet-ldo-uks-prd-001" = module.network.subnet_ids["snet-app-vnet-ldo-uks-prd-001"] }
 }
 ```
+
+## Locking down outbound
+
+The default outbound allows (`AllowAzureActiveDirectoryOutbound`, `AllowAzureBackupOutbound`,
+`AllowAzureCloudOutbound`, `AllowAzureKeyVaultOutbound`, `AllowAzureLoadBalancerOutbound`,
+`AllowAzureMonitorOutbound` and `AllowStorageOutbound`, priorities 4020 to 4050, any port) change
+nothing on their own: Azure's default `AllowInternetOutBound` at 65001 already allows all outbound
+traffic. They only take effect under an outbound deny, and then `AzureCloud` admits every Azure
+public address, other customers' included, and `Storage` every storage account. Microsoft's service
+tags page says the same of `AzureCloud`: "In most scenarios, we don't recommend allowing traffic from
+all Azure IPs since IPs used by other Azure customers are included as part of the service tag."
+
+To restrict outbound, set `apply_default_outbound_rules = false`, then list what the workload needs
+and a deny in `security_rules`. `DenyAllInbound` stays. A deny-all outbound can share priority 4096
+with it, because Azure only refuses two rules with the same priority and the same direction:
+
+```hcl
+module "nsg" {
+  source  = "libre-devops/nsg/azurerm"
+  version = "~> 5.2"
+
+  resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
+  location          = "uksouth"
+  tags              = module.tags.tags
+
+  name = "nsg-ldo-uks-prd-001"
+
+  apply_default_outbound_rules = false
+
+  security_rules = {
+    "AllowEntraIdOutbound" = {
+      priority                   = 200
+      direction                  = "Outbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = "443"
+      source_address_prefix      = "*"
+      destination_address_prefix = "AzureActiveDirectory"
+    }
+    "DenyAllOutbound" = {
+      priority                   = 4096
+      direction                  = "Outbound"
+      access                     = "Deny"
+      protocol                   = "*"
+      source_port_range          = "*"
+      destination_port_range     = "*"
+      source_address_prefix      = "*"
+      destination_address_prefix = "*"
+    }
+  }
+}
+```
+
+A deny-all outbound also blocks the `VirtualNetwork` traffic Azure's `AllowVnetOutBound` (65000)
+would allow, so allow the subnets the workload talks to above it. DNS to Azure's resolver
+(168.63.129.16) is not subject to NSG rules unless a rule names the `AzurePlatformDNS` tag.
+
+## Upgrading to 5.2
+
+Nothing changes by default. `apply_default_outbound_rules` is new and defaults to `true`, the
+behaviour before it existed. The `unique_rule_priorities` check now compares priorities per
+direction, as Azure does, so an inbound and an outbound rule at the same priority no longer warn.
 
 ## Upgrading from 4.x
 
@@ -169,6 +233,7 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_apply_default_outbound_rules"></a> [apply\_default\_outbound\_rules](#input\_apply\_default\_outbound\_rules) | Whether the outbound rules in default\_rules (the Allow*Outbound service-tag allows) are merged in. Inbound defaults such as DenyAllInbound are unaffected. The outbound allows change nothing on their own, because Azure's AllowInternetOutBound (65001) already allows all outbound traffic; they only matter under an outbound deny, and AzureCloud covers every Azure public address, other customers' included. Set to false when you lock outbound down with your own allows and deny in security\_rules. Has no effect when apply\_default\_rules is false. | `bool` | `true` | no |
 | <a name="input_apply_default_rules"></a> [apply\_default\_rules](#input\_apply\_default\_rules) | Whether to merge the module's secure default rules (default\_rules) in with your security\_rules. Custom rules of the same name override a default. Set to false to manage the rule set entirely yourself. | `bool` | `true` | no |
 | <a name="input_default_rules"></a> [default\_rules](#input\_default\_rules) | The module's secure default rules, merged in when apply\_default\_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security\_rules entry the same key, or replace this whole map to change the baseline. Each rule may set timeouts (create, read, update, delete, for example "30m"); a key left unset uses the provider's default. | <pre>map(object({<br/>    priority                                   = number<br/>    direction                                  = string<br/>    access                                     = string<br/>    protocol                                   = string<br/>    description                                = optional(string)<br/>    source_port_range                          = optional(string)<br/>    source_port_ranges                         = optional(list(string))<br/>    destination_port_range                     = optional(string)<br/>    destination_port_ranges                    = optional(list(string))<br/>    source_address_prefix                      = optional(string)<br/>    source_address_prefixes                    = optional(list(string))<br/>    destination_address_prefix                 = optional(string)<br/>    destination_address_prefixes               = optional(list(string))<br/>    source_application_security_group_ids      = optional(list(string))<br/>    destination_application_security_group_ids = optional(list(string))<br/>    timeouts = optional(object({<br/>      create = optional(string)<br/>      read   = optional(string)<br/>      update = optional(string)<br/>      delete = optional(string)<br/>    }), {})<br/>  }))</pre> | <pre>{<br/>  "AllowAzureActiveDirectoryOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureActiveDirectory",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4050,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureBackupOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureBackup",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4045,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureCloudOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureCloud",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4040,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureKeyVaultOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureKeyVault",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4035,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureLoadBalancerOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureLoadBalancer",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4030,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowAzureMonitorOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "AzureMonitor",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4025,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "AllowStorageOutbound": {<br/>    "access": "Allow",<br/>    "destination_address_prefix": "Storage",<br/>    "destination_port_range": "*",<br/>    "direction": "Outbound",<br/>    "priority": 4020,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  },<br/>  "DenyAllInbound": {<br/>    "access": "Deny",<br/>    "description": "Explicit catch-all inbound deny; allow only what you need above it.",<br/>    "destination_address_prefix": "*",<br/>    "destination_port_range": "*",<br/>    "direction": "Inbound",<br/>    "priority": 4096,<br/>    "protocol": "*",<br/>    "source_address_prefix": "*",<br/>    "source_port_range": "*"<br/>  }<br/>}</pre> | no |
 | <a name="input_location"></a> [location](#input\_location) | Azure region for the network security group. | `string` | n/a | yes |

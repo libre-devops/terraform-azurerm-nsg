@@ -97,6 +97,10 @@ module "nsg" {
   # to drop the module defaults and manage the entire rule set yourself via security_rules.
   apply_default_rules = true
 
+  # Keep the module's outbound service-tag allows (the default). Set it to false to keep only the
+  # inbound defaults and lock outbound down with your own allows and deny in security_rules.
+  apply_default_outbound_rules = true
+
   security_rules = {
     # HTTPS in from the VNet only.
     "AllowHttpsInbound" = {

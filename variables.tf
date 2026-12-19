@@ -4,6 +4,13 @@ variable "apply_default_rules" {
   default     = true
 }
 
+variable "apply_default_outbound_rules" {
+  description = "Whether the outbound rules in default_rules (the Allow*Outbound service-tag allows) are merged in. Inbound defaults such as DenyAllInbound are unaffected. The outbound allows change nothing on their own, because Azure's AllowInternetOutBound (65001) already allows all outbound traffic; they only matter under an outbound deny, and AzureCloud covers every Azure public address, other customers' included. Set to false when you lock outbound down with your own allows and deny in security_rules. Has no effect when apply_default_rules is false."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "default_rules" {
   description = "The module's secure default rules, merged in when apply_default_rules is true: an explicit inbound deny (priority 4096) plus curated outbound allows to essential Azure service tags. Override an individual default by giving a security_rules entry the same key, or replace this whole map to change the baseline. Each rule may set timeouts (create, read, update, delete, for example \"30m\"); a key left unset uses the provider's default."
   type = map(object({

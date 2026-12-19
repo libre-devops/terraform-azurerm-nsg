@@ -104,6 +104,120 @@ run "defaults_can_be_disabled" {
   }
 }
 
+run "outbound_defaults_can_be_dropped" {
+  command = plan
+
+  variables {
+    apply_default_outbound_rules = false
+  }
+
+  # Only the inbound default stays: the seven Allow*Outbound service-tag allows are gone.
+  assert {
+    condition     = length(azurerm_network_security_rule.this) == 1 && contains(keys(azurerm_network_security_rule.this), "DenyAllInbound")
+    error_message = "With apply_default_outbound_rules = false, only the inbound default (DenyAllInbound) should be created."
+  }
+
+  assert {
+    condition     = length([for r in values(output.security_rules) : r if r.direction == "Outbound"]) == 0
+    error_message = "No outbound default should reach the effective rule set."
+  }
+}
+
+run "outbound_lockdown_with_own_rules" {
+  command = plan
+
+  # The shape an outbound lockdown takes: the outbound defaults off, the caller's own allows, and a
+  # deny-all outbound at 4096 beside the default DenyAllInbound at 4096 (same priority, other
+  # direction, which Azure accepts).
+  variables {
+    apply_default_outbound_rules = false
+    security_rules = {
+      "AllowEntraIdOutbound" = {
+        priority                   = 200
+        direction                  = "Outbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "443"
+        source_address_prefix      = "*"
+        destination_address_prefix = "AzureActiveDirectory"
+      }
+      "AllowAzureCloudOutbound" = {
+        priority                   = 210
+        direction                  = "Outbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "443"
+        source_address_prefix      = "*"
+        destination_address_prefix = "AzureResourceManager"
+      }
+      "DenyAllOutbound" = {
+        priority                   = 4096
+        direction                  = "Outbound"
+        access                     = "Deny"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_network_security_rule.this) == 4
+    error_message = "DenyAllInbound plus the caller's three rules should be created, and no outbound default."
+  }
+
+  # A caller's rule keeps working under a default's name when the outbound defaults are off.
+  assert {
+    condition     = azurerm_network_security_rule.this["AllowAzureCloudOutbound"].destination_address_prefix == "AzureResourceManager" && azurerm_network_security_rule.this["AllowAzureCloudOutbound"].priority == 210
+    error_message = "A custom rule named like a dropped outbound default should still be created as the caller wrote it."
+  }
+
+  assert {
+    condition     = azurerm_network_security_rule.this["DenyAllOutbound"].priority == azurerm_network_security_rule.this["DenyAllInbound"].priority
+    error_message = "A deny-all outbound at 4096 should sit beside the default deny-all inbound at 4096."
+  }
+}
+
+run "apply_default_rules_false_wins" {
+  command = plan
+
+  variables {
+    apply_default_rules          = false
+    apply_default_outbound_rules = true
+  }
+
+  assert {
+    condition     = length(azurerm_network_security_rule.this) == 0
+    error_message = "apply_default_rules = false should drop every default, whatever apply_default_outbound_rules says."
+  }
+}
+
+run "warns_on_same_direction_priority_clash" {
+  command = plan
+
+  # Same priority and direction as the default DenyAllInbound: Azure refuses it, so the check warns.
+  variables {
+    security_rules = {
+      "AllowHttpsInbound" = {
+        priority                   = 4096
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "443"
+        source_address_prefix      = "VirtualNetwork"
+        destination_address_prefix = "*"
+      }
+    }
+  }
+
+  expect_failures = [check.unique_rule_priorities]
+}
+
 run "associations_created_from_maps" {
   command = plan
 

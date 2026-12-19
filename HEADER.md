@@ -26,7 +26,8 @@ Creates an Azure network security group with secure default rules, your own rule
 ## Overview
 
 A network security group with a secure baseline out of the box: an explicit catch-all inbound deny
-plus curated outbound allows to essential Azure service tags (`apply_default_rules`, on by default).
+plus curated outbound allows to essential Azure service tags (`apply_default_rules`, on by default;
+`apply_default_outbound_rules = false` keeps the inbound deny and drops the outbound allows).
 Add your own rules in `security_rules`, keyed by name; a custom rule with a default's name overrides
 it. Rules are **standalone** `azurerm_network_security_rule` resources rather than inline
 `security_rule` blocks, so they are non-authoritative: a rule added out of band (for example a
@@ -76,6 +77,69 @@ module "nsg" {
   subnet_associations = { "snet-app-vnet-ldo-uks-prd-001" = module.network.subnet_ids["snet-app-vnet-ldo-uks-prd-001"] }
 }
 ```
+
+## Locking down outbound
+
+The default outbound allows (`AllowAzureActiveDirectoryOutbound`, `AllowAzureBackupOutbound`,
+`AllowAzureCloudOutbound`, `AllowAzureKeyVaultOutbound`, `AllowAzureLoadBalancerOutbound`,
+`AllowAzureMonitorOutbound` and `AllowStorageOutbound`, priorities 4020 to 4050, any port) change
+nothing on their own: Azure's default `AllowInternetOutBound` at 65001 already allows all outbound
+traffic. They only take effect under an outbound deny, and then `AzureCloud` admits every Azure
+public address, other customers' included, and `Storage` every storage account. Microsoft's service
+tags page says the same of `AzureCloud`: "In most scenarios, we don't recommend allowing traffic from
+all Azure IPs since IPs used by other Azure customers are included as part of the service tag."
+
+To restrict outbound, set `apply_default_outbound_rules = false`, then list what the workload needs
+and a deny in `security_rules`. `DenyAllInbound` stays. A deny-all outbound can share priority 4096
+with it, because Azure only refuses two rules with the same priority and the same direction:
+
+```hcl
+module "nsg" {
+  source  = "libre-devops/nsg/azurerm"
+  version = "~> 5.2"
+
+  resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
+  location          = "uksouth"
+  tags              = module.tags.tags
+
+  name = "nsg-ldo-uks-prd-001"
+
+  apply_default_outbound_rules = false
+
+  security_rules = {
+    "AllowEntraIdOutbound" = {
+      priority                   = 200
+      direction                  = "Outbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = "443"
+      source_address_prefix      = "*"
+      destination_address_prefix = "AzureActiveDirectory"
+    }
+    "DenyAllOutbound" = {
+      priority                   = 4096
+      direction                  = "Outbound"
+      access                     = "Deny"
+      protocol                   = "*"
+      source_port_range          = "*"
+      destination_port_range     = "*"
+      source_address_prefix      = "*"
+      destination_address_prefix = "*"
+    }
+  }
+}
+```
+
+A deny-all outbound also blocks the `VirtualNetwork` traffic Azure's `AllowVnetOutBound` (65000)
+would allow, so allow the subnets the workload talks to above it. DNS to Azure's resolver
+(168.63.129.16) is not subject to NSG rules unless a rule names the `AzurePlatformDNS` tag.
+
+## Upgrading to 5.2
+
+Nothing changes by default. `apply_default_outbound_rules` is new and defaults to `true`, the
+behaviour before it existed. The `unique_rule_priorities` check now compares priorities per
+direction, as Azure does, so an inbound and an outbound rule at the same priority no longer warn.
 
 ## Upgrading from 4.x
 
